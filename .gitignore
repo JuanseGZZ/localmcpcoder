@@ -1,0 +1,9 @@
+# Access token — NEVER commit this
+.env
+
+node_modules/
+*.log
+npm-debug.log*
+
+# personal scratch notes
+idea
