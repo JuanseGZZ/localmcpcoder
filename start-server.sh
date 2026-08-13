@@ -54,8 +54,9 @@ export MCP_PORT="$port"
 export MCP_ALLOW_OUTSIDE_ROOT="$allow_outside"
 
 echo
-printf '\033[36m%s\033[0m\n' "Path to append to your hostname in the connector URL:"
-printf '   /mcp/%s\n' "$token"
+printf '\033[36m%s\033[0m\n' "Connector URL: https://<your-hostname>/mcp   (Authentication: OAuth)"
+printf '\033[36m%s\033[0m\n' "Passphrase the consent page will ask for:"
+printf '   %s\n' "$token"
 echo
 
 exec node "$here/server.js"

@@ -2,6 +2,7 @@
   "name": "localmcpcoder",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Remote MCP server with Claude Code style tools (bash, read, write, edit, glob, grep, todo), published through a free Cloudflare tunnel",
   "main": "server.js",

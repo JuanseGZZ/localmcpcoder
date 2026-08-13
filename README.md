@@ -68,9 +68,15 @@ that it also copies to your clipboard:
 =============================================================
  READY. Paste this URL into your MCP client:
 
-   https://random-words-here.trycloudflare.com/mcp/0a14bdd6...
+   https://random-words-here.trycloudflare.com/mcp
 
- Authentication: 'No authentication' (the token is in the URL)
+ Authentication: OAuth. Leave client ID and secret blank —
+ the client registers itself.
+
+ Then the browser will ask for this passphrase:
+
+   0a14bdd6c9f2...
+
  Exposed folder: /Users/me/localmcpcoder
 =============================================================
 ```
@@ -103,25 +109,61 @@ the search-style tools get wired up.
 
 **2. Add the connector** — **Settings** → **Plugins** → the **`+`** button →
 
-- **URL**: the full URL printed above, including the `/mcp/<token>` part.
-- **Authentication**: **No authentication**.
+- **URL**: the URL printed above, ending in `/mcp`.
+- **Authentication**: **OAuth**. Leave client ID and secret **blank** — the server
+  supports dynamic client registration, so ChatGPT registers itself.
 
-Save. It should appear in the list as **Connected** and expose the ten tools below. Open
-a chat, enable it from the tools menu, and try *"list the files in the folder"*.
+Save, then click **Connect**. A page opens asking for the **passphrase** printed by
+`start.sh` (it is also in `.env`). Approve, and it should show as **Connected** with the
+ten tools below. Open a chat, enable it from the tools menu, and try *"list the files in
+the folder"*.
 
 ### Connecting it to Claude
 
-**Settings** → **Connectors** → **Add** → **Add custom connector** → paste the full URL,
-including the `/mcp/<token>` part.
+**Settings** → **Connectors** → **Add** → **Add custom connector** → paste the same URL
+ending in `/mcp`. Leave the OAuth client ID and secret blank under advanced settings.
+Click **Connect** and approve with the passphrase.
 
 The server is a plain Streamable HTTP endpoint, so any MCP client that can point at a
 URL will work.
 
+### Authentication
+
+The connector URL used to end in `/mcp/<token>`, which meant the secret was written into
+every proxy, edge and browser log the request passed through. It doesn't anymore.
+
+The server is now its own OAuth 2.1 authorization server, implementing the parts of the
+MCP authorization spec that ChatGPT and Claude drive automatically:
+
+| | |
+|---|---|
+| `/.well-known/oauth-protected-resource` | RFC 9728 — points clients at the authorization server |
+| `/.well-known/oauth-authorization-server` | RFC 8414 — endpoint discovery |
+| `POST /oauth/register` | RFC 7591 — the client registers itself, so there is no client ID or secret to copy |
+| `GET`/`POST /oauth/authorize` | Consent page; PKCE with S256 is mandatory |
+| `POST /oauth/token` | Audience-bound access tokens (RFC 8707), rotating refresh tokens |
+
+The **passphrase** (the value in `.env`) is what you type on the consent page. It never
+travels in a URL. Everything else is a short-lived token in an `Authorization` header.
+
+For CLI clients, the passphrase also works directly as a bearer token — still a header,
+so still not log-visible:
+
+```bash
+curl -X POST https://<host>/mcp \
+  -H "Authorization: Bearer $(grep MCP_TOKEN .env | cut -d= -f2)" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Tokens live in memory, so **restarting the server signs every client out** and they
+re-authorize on next use.
+
 ### Restarting later
 
-The free tunnel gives you a **new URL every time you start it**. The token at the end
-stays the same — it lives in `.env` — but the hostname changes, so re-paste the URL
-into the connector after each restart.
+The free tunnel gives you a **new URL every time you start it**. The passphrase stays the
+same — it lives in `.env` — but the hostname changes, so re-paste the URL into the
+connector and re-approve after each restart.
 
 ---
 
@@ -148,7 +190,7 @@ into the connector after each restart.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `MCP_TOKEN` | — | Access token, required, 16 characters minimum |
+| `MCP_TOKEN` | — | The passphrase, required, 16 characters minimum |
 | `MCP_PORT` | `8787` | Local port |
 | `MCP_ROOT` | cwd | The only folder that can be accessed |
 | `MCP_ALLOW_OUTSIDE_ROOT` | `0` | `1` allows the whole disk |
@@ -169,16 +211,22 @@ without one, use the quick tunnel above.
 ## Security
 
 This publishes **remote code execution on your machine** to the internet. Anyone holding
-the URL can do anything you can do on that computer.
+the passphrase can do anything you can do on that computer.
 
-- **The URL is the password.** Do not paste it into a repo, an issue, a screenshot, or a
-  chat you do not control.
-- **`.env` holds your token** and is gitignored. Keep it that way. To rotate the token,
-  delete `.env` and restart — a new one is generated.
-- **The random URL is a feature.** Each restart invalidates the previous one.
-- **Keep `MCP_ROOT` narrow.** Point it at a projects folder. `--allow-outside-root`
-  exposes documents, credentials, `.ssh` — everything your user can read.
-- **`bash` has no allowlist.** It can delete files, install software, or reach the
-  network. The root restriction applies to the working directory, not to what a command
-  does once it runs.
+- **The passphrase is the password**, and it is 192 bits of randomness — not guessable.
+  It lives in `.env`, which is gitignored. Keep it that way. To rotate it, delete `.env`
+  and restart. Do not paste it into a repo, an issue, a screenshot, or a chat you do not
+  control.
+- **Nothing is reachable without it.** Every endpoint except the OAuth discovery
+  documents requires a bearer token, `/health` included.
+- **`bash` has no allowlist, and `MCP_ROOT` does not contain it.** The root restriction
+  applies to the file tools and to the working directory a command starts in — not to
+  what the command does once it runs. `cd ~` works. So does `curl`. Treat `MCP_ROOT` as
+  a limit on the file tools, not as a sandbox around the shell.
+- **The file tools resolve symlinks** before the root check, so a link inside the root
+  that points outside it is rejected rather than followed.
+- **Prompt injection is the realistic attack.** You are not defending against someone
+  guessing the passphrase; you are defending against a web page, a README or an email
+  the model reads talking it into running something. Keep the connector on *ask before
+  each action* rather than *allow all*.
 - **Shut it down when you are not using it** (`Ctrl+C`).

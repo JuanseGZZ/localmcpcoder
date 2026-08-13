@@ -1,11 +1,13 @@
 import express from "express";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { installOAuth } from "./oauth.js";
 
 // ---------------------------------------------------------------------------
 // Configuration (environment variables — see README)
@@ -34,18 +36,53 @@ const IGNORED_DIRS = new Set([
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function resolvePath(p) {
-  const abs = path.resolve(ROOT, p ?? ".");
-  if (!ALLOW_OUTSIDE_ROOT) {
-    const rel = path.relative(ROOT, abs);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
-      throw new Error(
-        `Path is outside the allowed directory (${ROOT}): ${abs}. ` +
-          `Set MCP_ALLOW_OUTSIDE_ROOT=1 to allow the whole disk.`
-      );
+// The root itself may sit behind a symlink (/tmp -> /private/tmp on macOS), so
+// the boundary has to be compared in resolved form too.
+const REAL_ROOT = (() => {
+  try {
+    return realpathSync(ROOT);
+  } catch {
+    return ROOT;
+  }
+})();
+
+/**
+ * Resolves symlinks in `abs`. write_file legitimately targets files that do not
+ * exist yet, and realpath fails on those, so this walks up to the nearest
+ * ancestor that does exist and re-appends the missing tail.
+ */
+function realPathAllowingMissing(abs) {
+  const missing = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      return path.join(realpathSync(cur), ...missing);
+    } catch (e) {
+      if (e.code !== "ENOENT") return abs; // permissions, ELOOP, … let fs report it
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs; // hit the filesystem root
+      missing.unshift(path.basename(cur));
+      cur = parent;
     }
   }
-  return abs;
+}
+
+function resolvePath(p) {
+  const abs = path.resolve(ROOT, p ?? ".");
+  if (ALLOW_OUTSIDE_ROOT) return abs;
+
+  // path.relative is pure string arithmetic and never touches the disk, so on
+  // its own it would accept a symlink that lives inside the root but points
+  // outside it — and fs would then happily follow the link. Resolve first.
+  const real = realPathAllowingMissing(abs);
+  const rel = path.relative(REAL_ROOT, real);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(
+      `Path is outside the allowed directory (${ROOT}): ${abs}. ` +
+        `Set MCP_ALLOW_OUTSIDE_ROOT=1 to allow the whole disk.`
+    );
+  }
+  return real;
 }
 
 function clamp(text) {
@@ -423,27 +460,20 @@ function buildServer() {
 // HTTP layer (Streamable HTTP, stateless: one server + transport per request)
 // ---------------------------------------------------------------------------
 const app = express();
+app.set("trust proxy", true);
 app.use(express.json({ limit: "16mb" }));
+app.use(express.urlencoded({ extended: false })); // OAuth uses form encoding
 
-app.get("/health", (_req, res) => res.json({ status: "ok", root: ROOT }));
+// Everything below the OAuth endpoints requires a bearer token. The endpoints
+// themselves are necessarily public — that is how a client discovers how to
+// authenticate — but they hand out nothing without the passphrase.
+const { requireAuth } = installOAuth(app, { passphrase: TOKEN });
 
-function authorized(req) {
-  const urlToken = req.params.token;
-  const header = req.get("authorization") || "";
-  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  return urlToken === TOKEN || bearer === TOKEN;
-}
+// Reveals nothing about the machine: the old version returned MCP_ROOT, which
+// leaked the username to anyone who found the hostname.
+app.get("/health", (_req, res) => res.json({ status: "ok" }));
 
 async function handleMcp(req, res) {
-  if (!authorized(req)) {
-    res.status(401).json({
-      jsonrpc: "2.0",
-      error: { code: -32001, message: "Unauthorized" },
-      id: null,
-    });
-    return;
-  }
-
   const server = buildServer();
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless
@@ -470,8 +500,23 @@ async function handleMcp(req, res) {
   }
 }
 
-app.post("/mcp/:token", handleMcp);
-app.post("/mcp", handleMcp);
+app.post("/mcp", requireAuth, handleMcp);
+
+// The token used to travel in the path (/mcp/<token>), which put the secret in
+// every proxy and edge log it passed through. It now goes in the Authorization
+// header only; this stub explains the change instead of 404ing.
+app.all("/mcp/:token", (_req, res) =>
+  res.status(410).json({
+    jsonrpc: "2.0",
+    error: {
+      code: -32000,
+      message:
+        "The /mcp/<token> URL was removed. Use https://<host>/mcp and authenticate " +
+        "with OAuth, or send 'Authorization: Bearer <passphrase>'.",
+    },
+    id: null,
+  })
+);
 
 // GET/DELETE do not apply in stateless mode, but answer cleanly instead of 404.
 const notAllowed = (_req, res) =>
@@ -480,9 +525,7 @@ const notAllowed = (_req, res) =>
     error: { code: -32000, message: "Method not allowed. Use POST." },
     id: null,
   });
-app.get("/mcp/:token", notAllowed);
 app.get("/mcp", notAllowed);
-app.delete("/mcp/:token", notAllowed);
 app.delete("/mcp", notAllowed);
 
 app.listen(PORT, "127.0.0.1", () => {
@@ -491,6 +534,6 @@ app.listen(PORT, "127.0.0.1", () => {
   console.log("  Allowed root  : " + ROOT);
   console.log("  Outside root  : " + (ALLOW_OUTSIDE_ROOT ? "ALLOWED" : "blocked"));
   console.log("  Shell         : " + SHELL);
-  console.log("  Local endpoint: http://127.0.0.1:" + PORT + "/mcp/" + TOKEN);
+  console.log("  Local endpoint: http://127.0.0.1:" + PORT + "/mcp  (OAuth, or Bearer <passphrase>)");
   console.log("");
 });

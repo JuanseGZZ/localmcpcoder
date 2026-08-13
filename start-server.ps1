@@ -53,8 +53,9 @@ if ($svc) {
 }
 
 Write-Host ""
-Write-Host "Path to append to your hostname in the connector URL:" -ForegroundColor Cyan
-Write-Host "   /mcp/$token" -ForegroundColor White
+Write-Host "Connector URL: https://<your-hostname>/mcp   (Authentication: OAuth)" -ForegroundColor Cyan
+Write-Host "Passphrase the consent page will ask for:" -ForegroundColor Cyan
+Write-Host "   $token" -ForegroundColor White
 Write-Host ""
 
 node "$here\server.js"

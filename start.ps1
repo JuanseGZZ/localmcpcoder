@@ -109,20 +109,27 @@ if (-not $publicUrl) {
   exit 1
 }
 
-$fullUrl = "$publicUrl/mcp/$token"
+$fullUrl = "$publicUrl/mcp"
 
 Write-Host ""
 Write-Host "=============================================================" -ForegroundColor Green
-Write-Host " READY. Paste this URL into ChatGPT (Settings > Connectors):" -ForegroundColor Green
+Write-Host " READY. Paste this URL into your MCP client:" -ForegroundColor Green
 Write-Host ""
 Write-Host "   $fullUrl" -ForegroundColor White
 Write-Host ""
-Write-Host " Authentication: 'No authentication' (the token is in the URL)" -ForegroundColor Green
+Write-Host " Authentication: OAuth. Leave client ID and secret blank —" -ForegroundColor Green
+Write-Host " the client registers itself." -ForegroundColor Green
+Write-Host ""
+Write-Host " Then the browser will ask for this passphrase:" -ForegroundColor Green
+Write-Host ""
+Write-Host "   $token" -ForegroundColor White
+Write-Host ""
 Write-Host " Exposed folder: $env:MCP_ROOT" -ForegroundColor Green
 Write-Host "=============================================================" -ForegroundColor Green
 Write-Host ""
 Set-Clipboard -Value $fullUrl -ErrorAction SilentlyContinue
 Write-Host "(URL copied to the clipboard. Press Ctrl+C to shut everything down.)" -ForegroundColor DarkGray
+Write-Host "(The passphrase is also in .env, and never travels in a URL.)" -ForegroundColor DarkGray
 Write-Host ""
 
 # --- 5. Stay alive, clean up on exit -----------------------------------------

@@ -125,7 +125,7 @@ if [ -z "$public_url" ]; then
   exit 1
 fi
 
-full_url="$public_url/mcp/$token"
+full_url="$public_url/mcp"
 
 echo
 grn "============================================================="
@@ -133,7 +133,13 @@ grn " READY. Paste this URL into your MCP client:"
 echo
 printf '   %s\n' "$full_url"
 echo
-grn " Authentication: 'No authentication' (the token is in the URL)"
+grn " Authentication: OAuth. Leave client ID and secret blank —"
+grn " the client registers itself."
+echo
+grn " Then the browser will ask for this passphrase:"
+echo
+printf '   %s\n' "$token"
+echo
 grn " Exposed folder: $MCP_ROOT"
 grn "============================================================="
 echo
@@ -143,6 +149,7 @@ if command -v pbcopy >/dev/null 2>&1; then
 else
   printf '\033[90m%s\033[0m\n' "(Press Ctrl+C to shut everything down.)"
 fi
+printf '\033[90m%s\033[0m\n' "(The passphrase is also in .env, and never travels in a URL.)"
 echo
 
 # --- 5. Stay alive, clean up on exit -----------------------------------------
