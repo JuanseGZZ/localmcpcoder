@@ -14,14 +14,14 @@ const PORT = Number(process.env.MCP_PORT || 8787);
 const TOKEN = process.env.MCP_TOKEN || "";
 const ROOT = path.resolve(process.env.MCP_ROOT || process.cwd());
 const ALLOW_OUTSIDE_ROOT = process.env.MCP_ALLOW_OUTSIDE_ROOT === "1";
-const SHELL = process.env.MCP_SHELL || "powershell";
+const SHELL = process.env.MCP_SHELL || (process.platform === "win32" ? "powershell" : "bash");
 const MAX_OUTPUT = Number(process.env.MCP_MAX_OUTPUT || 60_000);
 
 if (!TOKEN || TOKEN.length < 16) {
   console.error(
     "ERROR: MCP_TOKEN is missing (16 characters minimum).\n" +
       'Generate one with:  node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'hex\'))"\n' +
-      "or just run .\\start.ps1, which does it for you."
+      "or just run ./start.sh (macOS/Linux) or .\\start.ps1 (Windows), which do it for you."
   );
   process.exit(1);
 }
