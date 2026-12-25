@@ -19,12 +19,14 @@ env_file="$here/.env"
 root="$here"
 port=8787
 allow_outside=0
+public_url="${MCP_PUBLIC_URL:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --root)                root="$2"; shift 2 ;;
     --port)                port="$2"; shift 2 ;;
     --allow-outside-root)  allow_outside=1; shift ;;
+    --public-url)          public_url="$2"; shift 2 ;;
     -h|--help)             sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -39,8 +41,8 @@ if [ "${#token}" -lt 16 ]; then
   token="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")"
   printf 'MCP_TOKEN=%s\n' "$token" > "$env_file"
   chmod 600 "$env_file"
-  printf '\033[33m%s\033[0m\n' "New token generated and saved to .env"
 fi
+chmod 600 "$env_file"
 
 if busy_pids="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null)" && [ -n "$busy_pids" ]; then
   printf '\033[31m%s\033[0m\n' \
@@ -52,11 +54,14 @@ export MCP_TOKEN="$token"
 export MCP_ROOT="$(cd "$root" && pwd)"
 export MCP_PORT="$port"
 export MCP_ALLOW_OUTSIDE_ROOT="$allow_outside"
+export MCP_PUBLIC_URL="$public_url"
 
 echo
 printf '\033[36m%s\033[0m\n' "Connector URL: https://<your-hostname>/mcp   (Authentication: OAuth)"
-printf '\033[36m%s\033[0m\n' "Passphrase the consent page will ask for:"
-printf '   %s\n' "$token"
+printf '\033[36m%s\033[0m\n' "Authentication key is stored in the local .env file."
+if [ -n "$MCP_PUBLIC_URL" ]; then
+  printf '\033[36m%s\033[0m\n' "Public origin: $MCP_PUBLIC_URL"
+fi
 echo
 
 exec node "$here/server.js"

@@ -149,6 +149,12 @@ function buildServer() {
       description:
         `Runs a command in the machine's shell (${SHELL}) and returns stdout, stderr and the exit code. ` +
         `The default working directory is ${ROOT}. Interactive commands are not supported.`,
+      annotations: {
+        title: "Run a shell command",
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: true,
+      },
       inputSchema: {
         command: z.string().describe("Command to run"),
         cwd: z.string().optional().describe("Working directory, relative to the root"),
@@ -174,18 +180,41 @@ function buildServer() {
         const child = spawn(file, args, {
           cwd: workdir,
           windowsHide: true,
+          detached: process.platform !== "win32",
           stdio: ["ignore", "pipe", "pipe"],
         });
+        const CAP = MAX_OUTPUT * 2;
         let out = "";
         let err = "";
+        let truncated = false;
         let killed = false;
         const timer = setTimeout(() => {
           killed = true;
-          child.kill();
+          if (process.platform !== "win32" && child.pid) {
+            try {
+              process.kill(-child.pid, "SIGKILL");
+            } catch {
+              try { child.kill("SIGKILL"); } catch {}
+            }
+          } else {
+            child.kill();
+          }
         }, timeout);
 
-        child.stdout.on("data", (d) => (out += d.toString()));
-        child.stderr.on("data", (d) => (err += d.toString()));
+        child.stdout.on("data", (d) => {
+          if (out.length < CAP) {
+            out += d.toString().slice(0, CAP - out.length);
+          } else {
+            truncated = true;
+          }
+        });
+        child.stderr.on("data", (d) => {
+          if (err.length < CAP) {
+            err += d.toString().slice(0, CAP - err.length);
+          } else {
+            truncated = true;
+          }
+        });
         child.on("error", (e) => {
           clearTimeout(timer);
           resolve(fail(e));
@@ -195,7 +224,8 @@ function buildServer() {
           const parts = [];
           if (out.trim()) parts.push(out.trimEnd());
           if (err.trim()) parts.push(`[stderr]\n${err.trimEnd()}`);
-          if (killed) parts.push(`[timed out after ${timeout}ms — process killed]`);
+          if (truncated) parts.push(`[output capped at ${CAP} chars while streaming]`);
+          if (killed) parts.push(`[timed out after ${timeout}ms — process group killed]`);
           parts.push(`[exit code: ${code}]`);
           resolve(ok(parts.join("\n\n")));
         });
@@ -210,6 +240,7 @@ function buildServer() {
       title: "Read a file",
       description:
         "Reads a text file and returns it with line numbers. Use offset/limit for large files.",
+      annotations: { title: "Read a file", readOnlyHint: true },
       inputSchema: {
         file_path: z.string().describe("File path, relative to the root or absolute"),
         offset: z.number().int().min(1).optional().describe("First line to read (1-indexed)"),
@@ -239,6 +270,7 @@ function buildServer() {
       title: "Write a file",
       description:
         "Creates or overwrites a whole file. Prefer edit_file for partial changes. Missing directories are created.",
+      annotations: { title: "Write a file", readOnlyHint: false, destructiveHint: true },
       inputSchema: {
         file_path: z.string().describe("File path"),
         content: z.string().describe("Full file content"),
@@ -266,6 +298,7 @@ function buildServer() {
       description:
         "Exact string replacement inside a file. old_string must appear exactly once " +
         "(or pass replace_all). Read the file first so you copy the exact text, including indentation.",
+      annotations: { title: "Edit a file", readOnlyHint: false, destructiveHint: true },
       inputSchema: {
         file_path: z.string().describe("File path"),
         old_string: z.string().describe("Exact text to replace"),
@@ -296,6 +329,7 @@ function buildServer() {
     {
       title: "List a directory",
       description: "Lists the files and folders in a directory.",
+      annotations: { title: "List a directory", readOnlyHint: true },
       inputSchema: {
         dir_path: z.string().optional().describe("Directory (defaults to the root)"),
       },
@@ -322,6 +356,7 @@ function buildServer() {
       title: "Find files by name",
       description:
         "Finds files matching a glob pattern (e.g. **/*.js, src/**/*.py). Returns paths sorted by modification time.",
+      annotations: { title: "Find files by name", readOnlyHint: true },
       inputSchema: {
         pattern: z.string().describe("Glob pattern"),
         dir_path: z.string().optional().describe("Base directory (defaults to the root)"),
@@ -350,6 +385,7 @@ function buildServer() {
       title: "Search file contents",
       description:
         "Searches for a regular expression inside files. Returns file:line plus the matching text.",
+      annotations: { title: "Search file contents", readOnlyHint: true },
       inputSchema: {
         pattern: z.string().describe("Regular expression"),
         dir_path: z.string().optional().describe("Base directory (defaults to the root)"),
@@ -398,6 +434,7 @@ function buildServer() {
       title: "Save the task list",
       description:
         "Saves or updates the session task list, to keep track of the plan during longer jobs.",
+      annotations: { title: "Save the task list", readOnlyHint: false, destructiveHint: true },
       inputSchema: {
         todos: z
           .array(
@@ -421,6 +458,7 @@ function buildServer() {
     {
       title: "Read the task list",
       description: "Returns the saved task list.",
+      annotations: { title: "Read the task list", readOnlyHint: true },
       inputSchema: {},
     },
     guard(async () => {
@@ -436,6 +474,7 @@ function buildServer() {
     {
       title: "Environment info",
       description: "Returns machine details: OS, user, allowed root directory and shell.",
+      annotations: { title: "Environment info", readOnlyHint: true },
       inputSchema: {},
     },
     guard(async () =>
@@ -461,8 +500,25 @@ function buildServer() {
 // ---------------------------------------------------------------------------
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "16mb" }));
-app.use(express.urlencoded({ extended: false })); // OAuth uses form encoding
+app.use(express.urlencoded({ extended: false, limit: "64kb" })); // OAuth uses form encoding
+// Keep global JSON limit small for unauthenticated endpoints; /mcp parses up to 16mb after requireAuth.
+app.use((req, res, next) => {
+  if (req.path === "/mcp") return next();
+  return express.json({ limit: "64kb" })(req, res, next);
+});
+
+// Non-secret request logger (method/path/status/ip/ua only — never logs headers or tokens).
+app.use((req, res, next) => {
+  res.on("finish", () => {
+    const clean = (v, n = 48) => String(v || "").replace(/[\r\n\t]+/g, " ").slice(0, n);
+    const ip = clean(req.get("cf-connecting-ip") || req.ip, 45);
+    const ua = clean(req.get("user-agent"), 48);
+    const rawMethod = req.path === "/mcp" && typeof req.body?.method === "string" ? clean(req.body.method, 40) : "";
+    const rpcMethod = rawMethod ? ` rpc=${rawMethod}` : "";
+    console.log(`[http] ${req.method} ${req.path}${rpcMethod} -> ${res.statusCode} ip=${ip} ua="${ua}"`);
+  });
+  next();
+});
 
 // Everything below the OAuth endpoints requires a bearer token. The endpoints
 // themselves are necessarily public — that is how a client discovers how to
@@ -500,7 +556,7 @@ async function handleMcp(req, res) {
   }
 }
 
-app.post("/mcp", requireAuth, handleMcp);
+app.post("/mcp", requireAuth, express.json({ limit: "16mb" }), handleMcp);
 
 // The token used to travel in the path (/mcp/<token>), which put the secret in
 // every proxy and edge log it passed through. It now goes in the Authorization

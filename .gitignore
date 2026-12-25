@@ -1,5 +1,6 @@
-# Access token — NEVER commit this
+# Access token & persisted OAuth state — NEVER commit these
 .env
+.oauth-state.json*
 
 node_modules/
 *.log
