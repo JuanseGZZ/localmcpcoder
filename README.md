@@ -73,9 +73,8 @@ that it also copies to your clipboard:
  Authentication: OAuth. Leave client ID and secret blank —
  the client registers itself.
 
- Then the browser will ask for this passphrase:
-
-   0a14bdd6c9f2...
+ The passphrase is stored in `.env` with owner-only file permissions. Copy it from
+ that file when the browser asks; startup does not print the key.
 
  Exposed folder: /Users/me/localmcpcoder
 =============================================================
@@ -113,8 +112,8 @@ the search-style tools get wired up.
 - **Authentication**: **OAuth**. Leave client ID and secret **blank** — the server
   supports dynamic client registration, so ChatGPT registers itself.
 
-Save, then click **Connect**. A page opens asking for the **passphrase** printed by
-`start.sh` (it is also in `.env`). Approve, and it should show as **Connected** with the
+Save, then click **Connect**. A page opens asking for the **passphrase** stored in
+`.env`. Approve, and it should show as **Connected** with the
 ten tools below. Open a chat, enable it from the tools menu, and try *"list the files in
 the folder"*.
 
@@ -193,6 +192,7 @@ connector and re-approve after each restart.
 | `MCP_TOKEN` | — | The passphrase, required, 16 characters minimum |
 | `MCP_PORT` | `8787` | Local port |
 | `MCP_ROOT` | cwd | The only folder that can be accessed |
+| `MCP_PUBLIC_URL` | inferred from the request | Canonical HTTPS origin behind a named tunnel, e.g. `https://mcp.example.com` |
 | `MCP_ALLOW_OUTSIDE_ROOT` | `0` | `1` allows the whole disk |
 | `MCP_SHELL` | `bash`, or `powershell` on Windows | `bash`, `powershell` or `cmd` |
 | `MCP_MAX_OUTPUT` | `60000` | Max characters per tool response |
@@ -205,6 +205,12 @@ public hostname at `http://localhost:8787`. Then run [`start-server.sh`](start-s
 (or [`start-server.ps1`](start-server.ps1)) instead — they start only the server and leave
 the tunnel to the service. A named tunnel requires a domain in your Cloudflare account;
 without one, use the quick tunnel above.
+
+For a named tunnel, pass `--public-url https://<your-hostname>` so OAuth issuer and
+audience checks use the canonical origin instead of forwarded request headers. The
+server accepts the same key either as an OAuth consent passphrase or directly in an
+`Authorization: Bearer <key>` header. The startup script keeps the key in `.env`
+with owner-only permissions and does not print it to logs.
 
 ---
 
